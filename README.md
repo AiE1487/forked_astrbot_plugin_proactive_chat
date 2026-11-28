@@ -156,6 +156,7 @@
 - **TTS 集成**: 支持调用你配置的 TTS 服务生成语音。
 - **分段回复**: 支持将长文本回复切分为多条短消息发送，并模拟真实的打字间隔，让对话更自然。
 - **高度兼容**: 兼容其他需要对主动消息进行修饰的插件如表情包插件等。
+- **酒馆风 WebUI 兼容**: 支持 [astrbot_plugin_webui](https://github.com/AiE1487/astrbot_plugin_webUI) 的网页会话——定时问候在网页界面实时上屏，上下文与人格与会话无缝衔接。
 - **快捷配置**: 所有核心配置都可以在 AstrBot 与插件自带的 WebUI 中轻松配置。快速上手，高效管理。无需修改任何代码，也无需学习和记忆任何插件指令。
 
 ## ✨ 效果示例
@@ -262,6 +263,7 @@ The group's ID: 「7E933A67F5C0AD0A128A199EFCE140B4」. Set this ID to whitelist
 | Misskey | ❓ | v4.8.0+ | 未提供说明 | ❓ 等待社区反馈 |
 | Discord | ❓ | v4.8.0+ | 未提供说明 | ❓ 等待社区反馈 |
 | KOOK | ✅ | v4.19.2 | 主动消息推送：支持 | ❓ 等待社区反馈 |
+| webchat（宿主内置，含 astrbot_plugin_webui 会话） | ✅ | v4.29.0+ | 宿主内置适配器，无需额外配置；配套 webUI 插件要求 >= v4.29 | ✅ 适配开发完成，等待社区反馈 |
 | Satori (接入 Satori) | ❓ | v4.8.0+ | 未提供说明 | ❓ 等待社区反馈 |
 | Satori (使用 server-satori) | ❓ | v4.8.0+ | 未提供说明 | ❓ 等待社区反馈 |
 | Matrix (社区提供) | ❓ | v4.8.0+ | 未提供说明 | ❓ 等待社区反馈 |
@@ -272,6 +274,9 @@ The group's ID: 「7E933A67F5C0AD0A128A199EFCE140B4」. Set this ID to whitelist
 > 使用 QQ 官机时，注意不要像个人号那样填写 QQ 号，应填写 UID，可使用指令 `/sid` 获取，格式类似 `4C011A2B3D4C5E6F9F8E7D6C5B4A3210`。
 >
 > 使用个人微信需要升级到最新的手机微信版本：iOS >= 8.0.70，Android >= 8.0.69，并确保微信中包含 ClawBot 插件。
+
+> [!TIP]
+> **类酒馆网页对话插件（astrbot_plugin_webui）适配**：安装 [astrbot_plugin_webui](https://github.com/AiE1487/astrbot_plugin_webUI) 后，用户在其酒馆风 WebUI 界面里聊过天的会话会自动出现在本插件管理台中，可像普通私聊一样启用主动消息。定时问候经宿主 webchat 适配器送达：WebUI 界面内实时上屏（无需刷新页面），消息由宿主自动持久化，刷新/重连后历史完整；主动消息的上下文与人格也直接复用该 WebUI 会话当前选用的对话与人格。实时上屏能力来自 webUI 插件的被动订阅通道，需 AstrBot >= 4.29 且 webUI 插件版本 >= v0.5.0。
 
 PS: 由于我个人本地的测试环境有限，我们非常欢迎分享你在任何平台上的使用体验！
 

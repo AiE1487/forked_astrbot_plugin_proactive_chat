@@ -6,6 +6,22 @@
 <!-- markdownlint-disable MD041 -->
 # ChangeLog
 
+# 2026/11/28 v1.5.0
+
+本版本新增对 [astrbot_plugin_webui](https://github.com/AiE1487/astrbot_plugin_webUI)（类酒馆网页对话插件）会话的主动消息适配。
+
+## ✨ Features (新特性)
+
+- 兼容 astrbot_plugin_webui 会话：用户在酒馆风 WebUI 中聊天后，会话会自动出现在本插件管理台中，可像普通私聊一样启用主动消息；定时问候经宿主 webchat 适配器送达，WebUI 内实时上屏（无需刷新页面），消息由宿主自动落库、刷新/重连后历史完整
+- `metadata.yaml` 的 `support_platforms` 新增 `webchat`（宿主内置 webchat 适配器，webUI 插件会话与 Dashboard 内置 WebChat 会话均属于该平台）；要求宿主 >= 4.29 才能获得 webUI 插件的主动消息实时上屏能力，更低版本宿主不受影响
+
+## 🔧 改进 (Improvements)
+
+- 插件 `repo` 链接更新为 fork 仓库 `AiE1487/forked_astrbot_plugin_proactive_chat`（插件市场与更新检查读取的元数据随之指向新仓库）
+- 会话键规范化自愈：UMO 第三段为 `webchat!<creator>!<cid>` 形式的会话现在强制归属 webchat 平台——修复此类会话此前会被错误规范化到其他在线平台（如 aiocqhttp）导致无法注册、无法发送的问题；旧版本产生的错误持久化会话键会在插件启动时自动修正
+
+---
+
 # 2026/09/27 v1.4.0
 
 本版本完全移除通知系统与匿名遥测机制，精简管理台侧边栏，并修复沙箱环境下 logo 显示异常。

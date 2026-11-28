@@ -156,11 +156,23 @@ class SessionMixin:
             "Friend" if "Friend" in msg_type or "Private" in msg_type else "Group"
         )
 
-        # 仅在“可用平台集合”中选择目标，过滤 webchat 等非目标实例
+        # webchat 命名空间会话（如 astrbot_plugin_webui 酒馆风 WebUI 插件、
+        # Dashboard 内置 WebChat 创建的会话）的 UMO 第三段固定为
+        # 「webchat!<creator>!<cid>」，只存在于宿主内置 webchat 平台上。
+        # 这里强制回归 webchat：既保证 webUI 会话可正常注册/发送，也能把
+        # 旧版本错误规范化到其他平台的持久化会话键自愈回来。
+        if isinstance(target_id, str) and target_id.startswith("webchat!"):
+            preferred_platform = "webchat"
+
+        # webchat 是宿主无条件实例化的内置适配器，不能作为其他平台会话的
+        # 回退目标（否则 QQ 等会话会漂移到 webchat）；仅当会话本身属于
+        # webchat 命名空间时，才把 webchat 保留在可用平台集合中。
+        preferred_is_webchat = preferred_platform == "webchat"
         active_insts = {
             p.meta().id: p
             for p in self.context.platform_manager.get_insts()
-            if p.meta().id and "webchat" not in p.meta().id.lower()
+            if p.meta().id
+            and (preferred_is_webchat or "webchat" not in p.meta().id.lower())
         }
 
         # 首选平台仍在线时优先复用，保持会话平台一致性
