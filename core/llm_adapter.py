@@ -604,10 +604,8 @@ class LlmMixin:
             effective_session_id = session_id
             # 依次尝试候选会话，命中即停止
             for candidate in candidate_session_ids:
-                conv_id = (
-                    await self.context.conversation_manager.get_curr_conversation_id(
-                        candidate
-                    )
+                conv_id = await self.context.conversations.get_curr_conversation_id(
+                    candidate
                 )
                 if conv_id:
                     effective_session_id = candidate
@@ -618,7 +616,7 @@ class LlmMixin:
                     f"[主动消息] {self._get_session_log_str(session_id)} 是新会话，尝试创建新对话喵。"
                 )
                 try:
-                    conv_id = await self.context.conversation_manager.new_conversation(
+                    conv_id = await self.context.conversations.new_conversation(
                         session_id
                     )
                     logger.info(f"[主动消息] 新对话创建成功喵，ID: {conv_id}")
@@ -635,7 +633,7 @@ class LlmMixin:
                 return None
 
             # 拉取对话历史（可能是字符串化 JSON，也可能是对象列表）
-            conversation = await self.context.conversation_manager.get_conversation(
+            conversation = await self.context.conversations.get_conversation(
                 effective_session_id, conv_id
             )
 
@@ -660,9 +658,19 @@ class LlmMixin:
             # 获取人格设定：优先会话 persona，再回退默认 persona
             original_system_prompt = ""
             if conversation and conversation.persona_id:
-                persona = await self.context.persona_manager.get_persona(
-                    conversation.persona_id
-                )
+                # get_persona 在人格不存在时会抛 ValueError（会话绑定的 persona
+                # 被删除时 persona_id 悬空即触发），此处必须局部捕获，
+                # 否则外层 except 会整体返回 None，永远走不到默认人格回退分支。
+                try:
+                    persona = await self.context.persona_manager.get_persona(
+                        conversation.persona_id
+                    )
+                except (ValueError, KeyError) as e:
+                    logger.warning(
+                        f"[主动消息] 会话绑定的人格 '{conversation.persona_id}' "
+                        f"已不存在喵，回退默认人格: {e}"
+                    )
+                    persona = None
                 if persona:
                     original_system_prompt = persona.system_prompt
                     logger.info(
@@ -758,7 +766,8 @@ class LlmMixin:
 
             # 回退到旧接口（兼容历史 Provider 实现）
             try:
-                provider = self.context.get_using_provider(umo=session_id)
+                # 同步版 get_using_provider 已 @deprecated，改用异步版避免告警
+                provider = await self.context.get_using_provider_async(umo=session_id)
                 if provider:
                     llm_response_obj = await provider.text_chat(
                         prompt=final_user_simulation_prompt,

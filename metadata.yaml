@@ -1,10 +1,14 @@
 name: "astrbot_plugin_proactive_chat"
 display_name: "主动消息 (Proactive Chat)"
 author: "DBJD-CR"
-version: "v1.5.0"
+version: "v1.6.0"
 desc: "一个能让 Bot 在私聊和群聊中发起主动消息的插件，拥有上下文感知、持久化数据、动态情绪、免打扰时段和 TTS 集成。管理台内置于 AstrBot 面板（插件详情页打开），可进行个性化配置。兼容 astrbot_plugin_webui 类酒馆网页对话插件的会话。"
 repo: "https://github.com/AiE1487/forked_astrbot_plugin_proactive_chat"
-astrbot_version: ">=4.24.1"
+astrbot_version: ">=4.30.0"
+views:
+  - name: console
+    target: plugin_page
+    title: 主动消息管理台
 support_platforms:
   - aiocqhttp
   - qq_official

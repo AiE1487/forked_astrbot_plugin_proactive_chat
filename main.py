@@ -8,9 +8,8 @@ from __future__ import annotations
 import asyncio
 import time
 
-from astrbot.api import logger, star
+from astrbot.api import AstrBotConfig, logger, star
 from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.core.config.astrbot_config import AstrBotConfig
 
 # 导入各模块的 Mixins，用于组装插件能力
 from .core.admin_api import AdminApi
@@ -78,6 +77,10 @@ class ProactiveChatPlugin(
         # 终止标志：terminate 置位后，在途的 check_and_chat 及各回调会在下一个
         # 检查点尽快退出，避免插件重载期间继续发送消息或注册新的调度任务。
         self._terminating = False
+
+        # 插件自有的后台任务集合：由 _track_task 登记，任务完成后自动移除，
+        # terminate 时统一取消等待（v1.4.0 移除遥测后任务纳管即依赖此集合）。
+        self._background_tasks: set[asyncio.Task] = set()
 
         # 群聊沉默倒计时与自动触发计时器
         self.group_timers: dict[str, asyncio.TimerHandle] = {}

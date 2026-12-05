@@ -6,6 +6,36 @@
 <!-- markdownlint-disable MD041 -->
 # ChangeLog
 
+## v1.6.0 (2026-12-05)
+
+本版本为兼容性修复版本：对齐 AstrBot v4.30 公开 API 规范，修复调度回调崩溃与多类发送健壮性问题，并将管理台迁移至 Plugin Views 机制。要求宿主版本提升为 **AstrBot >= 4.30.0**。
+
+### 💥 Breaking Changes (破坏性变更)
+
+- 管理台入口目录从 `pages/console/` 整体迁移至 `views/console/`，`metadata.yaml` 显式声明 `views`（Plugin Views 机制，宿主 >= 4.29 已将 `pages/` 降级为回退目录）；迁移后需重载插件
+- 宿主最低版本要求从 `>=4.24.1` 提升至 `>=4.30.0`（迁移到 `astrbot.api.agents` 公开命名空间与 `context.conversations` 正名所致）
+
+### 🐛 Bug Fixes (问题修复)
+
+- 修复 v1.4.0 移除遥测机制时误删任务纳管函数导致每次自动触发/群沉默计时器回调都抛 `AttributeError` 的问题：恢复 `_track_task` 为插件自有的后台任务集合登记，并在 terminate 时统一取消回收在途后台任务
+- 修复宿主开启「隔离对话」后群聊会话按发送者碎片化的问题：群聊事件监听改用 `event.get_group_id()` 构造稳定会话键（`平台:GroupMessage:群号`），启动时自动把历史碎片键合并回稳定键，避免调度重复与发送目标被带发送者的 UMO 污染
+- 修复会话绑定的人格被删除后主动消息永远失败的问题：`get_persona` 抛出的 `ValueError` 现已局部捕获并回退默认人格，不再被外层异常处理整体吞掉
+- 修复主动消息发送路径绕过宿主语义的问题：统一改走 `context.send_message`（自动获得事件 trace 记录与群聊 LTM 平台历史落库），删除手工平台匹配发送；原自建流水补写与宿主同表落库会双写两条流水，已一并移除
+- 修复装饰钩子派发与宿主管线不一致的问题：派发时传入会话生效配置解析出的插件集合（被禁用插件的装饰钩子不再执行），钩子在插件作用域中执行，且钩子停止事件传播后不再继续派发
+- 修复管理台沙箱环境中「清空会话差异配置」实际执行的是保存分支的问题：bridge 会把 DELETE 转成 POST 空对象，后端现按空载荷识别为清空操作，未命中全局配置但有覆写的会话也能正常清空
+
+### 🔧 改进 (Improvements)
+
+- 插件内部导入全面迁移至 v4.30 公开命名空间（`astrbot.api` / `astrbot.api.agents` / `astrbot.api.event` / `astrbot.api.message_components` / `astrbot.api.platform`），对话管理入口统一改用 `context.conversations` 正名
+- 无公开出口的宿主内部接口（`PlatformStatus`、装饰钩子注册表等）改为防御式导入，未来宿主核心重构不再导致插件加载失败
+- 修复取人格、Provider 回退、TTS Provider 三处废弃 API 用法（`get_using_provider` / `get_using_tts_provider` 同步版已 `@deprecated`，改用异步版）
+- 管理台配置保存改用 `await config.save_config_async()` 写盘，不再阻塞事件循环
+- bridge 对象探测统一优先取 `window.AstrBotPluginView`（4.29.0 正名），旧名 `AstrBotPluginPage` 作为别名回退
+- `requirements.txt` 移除宿主已内置的 `apscheduler`、`aiofiles` 重复声明，避免安装期版本冲突
+- 独立页 `admin/index.html` 头部标注其为 v1.2.x 独立服务时代的遗留死代码（依赖的 `/api/login` 等路由已随 v1.3.0 移除，当前架构下不可用）
+
+---
+
 # 2026/11/28 v1.5.0
 
 本版本新增对 [astrbot_plugin_webui](https://github.com/AiE1487/astrbot_plugin_webUI)（类酒馆网页对话插件）会话的主动消息适配。

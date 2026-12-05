@@ -3,6 +3,15 @@
 
 <head>
     <meta charset="UTF-8">
+    <!--
+        【遗留死代码警示】本页是 v1.2.x 时代「独立 HTTP 管理端」的历史形态入口，
+        其依赖的后端路由（/api/login、/api/auth-info、直连 /api/status）与
+        useWebSocket.js 连接的 /ws 在当前架构下均已不存在：独立 uvicorn 服务
+        已在 v1.3.0 移除，管理台全部后端接口现注册于 Dashboard 插件页转发层
+        （core/admin_api.py，仅 /astrbot_plugin_proactive_chat/ 前缀）。
+        当前可用的管理台入口是 views/console/index.html（沙箱 iframe），
+        本页保留仅作静态部署的历史参考，在 AstrBot 内直接打开无法工作。
+    -->
     <!-- 允许移动端缩放，避免管理端在高 DPI / 小屏设备上不可读。 -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
     <title>主动消息管理端</title>

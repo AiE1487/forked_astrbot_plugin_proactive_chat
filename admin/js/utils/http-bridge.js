@@ -1,8 +1,9 @@
 /**
  * 文件职责：bridge 版 HTTP 工具模块（AstrBot 插件页面专用）。
  *
- * 管理台运行在 AstrBot 插件 Pages 的沙箱 iframe 中时，不能直接 fetch
- * 后端接口，必须通过 window.AstrBotPluginPage bridge 转发。本模块提供与
+ * 管理台运行在 AstrBot 插件 Views 的沙箱 iframe 中时，不能直接 fetch
+ * 后端接口，必须通过 window.AstrBotPluginView bridge 转发（旧宿主别名
+ * AstrBotPluginPage 同样可用）。本模块提供与
  * http.js 完全一致的 window.HttpUtil 接口（get/post/del），使上层业务
  * 代码无需感知运行环境差异：
  * - 前端统一以 /api/ 前缀书写路径，这里转换为插件内相对 endpoint；
@@ -13,7 +14,9 @@
     'use strict';
 
     function getBridge() {
-        const bridge = window.AstrBotPluginPage;
+        // 4.29.0 起 bridge 正名为 window.AstrBotPluginView，
+        // 旧名 AstrBotPluginPage 是兼容别名；优先取新名、回退旧名。
+        const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
         if (!bridge || typeof bridge.apiGet !== 'function') {
             throw new Error('AstrBot 插件页 bridge 未就绪，请稍后重试或重新打开页面');
         }

@@ -7,16 +7,12 @@ import math
 import random
 import re
 import traceback
-from pathlib import Path
 from typing import Any
 
 from astrbot.api import logger
-from astrbot.core.message.components import Plain, Record
-from astrbot.core.message.message_event_result import MessageChain, MessageEventResult
-from astrbot.core.platform.astrbot_message import AstrBotMessage, Group, MessageMember
-from astrbot.core.platform.message_type import MessageType
-from astrbot.core.platform.platform import PlatformStatus
-from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.api.event import MessageChain, MessageEventResult
+from astrbot.api.message_components import Plain, Record
+from astrbot.api.platform import AstrBotMessage, Group, MessageMember, MessageType
 
 try:
     from astrbot.api.event import AstrMessageEvent as AstrBotMessageEvent
@@ -24,16 +20,18 @@ except ImportError:
     AstrBotMessageEvent = None
 
 try:
-    from astrbot.core.platform.astr_message_event import MessageSession as MS
-except ImportError:
-    from astrbot.core.platform.message_session import MessageSession as MS
-
-try:
-    from astrbot.core.platform.sources.webchat.message_parts_helper import (
-        message_chain_to_storage_message_parts,
-    )
-except ImportError:
-    message_chain_to_storage_message_parts = None
+    # 以下为宿主内部非稳定接口（公开命名空间暂无出口）：
+    # EventType / star_handlers_registry 用于手工派发装饰钩子；
+    # star_map / plugin_scope 用于让装饰钩子在插件作用域中执行。
+    # 未来宿主搬家/改名时降级为跳过装饰阶段（或退化为不限制插件作用域）。
+    from astrbot.core.star.star import star_map
+    from astrbot.core.star.star_handler import EventType, star_handlers_registry
+    from astrbot.core.utils.plugin_scope import plugin_scope
+except ImportError:  # pragma: no cover - 仅在宿主核心重构后触发
+    EventType = None
+    star_handlers_registry = None
+    star_map = None
+    plugin_scope = None
 
 
 class SenderMixin:
@@ -158,10 +156,58 @@ class SenderMixin:
 
         return random.uniform(interval[0], interval[1])
 
+    def _resolve_session_plugins_name(self, session_id: str) -> list[str] | None:
+        """解析会话生效配置中可派发钩子的插件名集合（与宿主管线语义一致）。
+
+        会话配置中 disabled_plugins 命中的插件、以及未列入 plugin_set 的插件，
+        其装饰钩子不应在本会话的主动消息上执行。返回 None 表示未做插件级限制。
+        """
+        try:
+            effective_config = self.context.get_config(umo=session_id)
+        except Exception:
+            return None
+        if not isinstance(effective_config, dict):
+            return None
+
+        disabled_plugins = effective_config.get("disabled_plugins", [])
+        enabled_plugins_name = effective_config.get("plugin_set", ["*"])
+        if not disabled_plugins:
+            return None if enabled_plugins_name == ["*"] else list(enabled_plugins_name)
+
+        # 与宿主一致：保留内置保留插件（reserved），剔除被禁用/未启用的插件
+        try:
+            from astrbot.core.star.star import star_registry
+
+            enabled_plugins_name = [
+                plugin.name
+                for plugin in star_registry
+                if plugin.name
+                and (
+                    plugin.reserved
+                    or (
+                        plugin.name not in disabled_plugins
+                        and (
+                            "*" in enabled_plugins_name
+                            or plugin.name in enabled_plugins_name
+                        )
+                    )
+                )
+            ]
+        except Exception:
+            return None
+        return enabled_plugins_name or []
+
     async def _trigger_decorating_hooks(self, session_id: str, chain: list) -> list:
         """触发 OnDecoratingResultEvent 钩子。"""
         parsed = self._parse_session_id(session_id)
         if not parsed:
+            return chain
+        if (
+            EventType is None
+            or star_handlers_registry is None
+            or not AstrBotMessageEvent
+        ):
+            # 宿主内部钩子接口不可用时跳过装饰阶段，直接发送原链
             return chain
 
         # 解析出平台、消息类型、目标 ID，用于构造事件上下文
@@ -203,10 +249,6 @@ class SenderMixin:
         message_obj.raw_message = None
         message_obj.message_id = ""
 
-        # 旧版本若无事件类则跳过装饰阶段，直接返回原链
-        if not AstrBotMessageEvent:
-            return chain
-
         event = AstrBotMessageEvent(
             message_str="",
             message_obj=message_obj,
@@ -219,16 +261,29 @@ class SenderMixin:
         res.chain = chain
         event.set_result(res)
 
-        # 顺序执行所有 OnDecoratingResultEvent 处理器
+        # 顺序执行所有 OnDecoratingResultEvent 处理器；
+        # plugins_name 与宿主管线保持一致：会话中禁用的插件其钩子不执行。
         handlers = star_handlers_registry.get_handlers_by_event_type(
-            EventType.OnDecoratingResultEvent
+            EventType.OnDecoratingResultEvent,
+            plugins_name=self._resolve_session_plugins_name(session_id),
         )
         for handler in handlers:
             try:
                 logger.debug(
                     f"[主动消息] 正在执行装饰钩子: {handler.handler_full_name} ({handler.handler_module_path}) 喵"
                 )
-                await handler.handler(event)
+                # 与宿主一致：在插件作用域中执行，保证钩子内插件身份归属正确
+                plugin_meta = (
+                    star_map.get(handler.handler_module_path)
+                    if star_map is not None
+                    else None
+                )
+                plugin_id = getattr(plugin_meta, "plugin_id", None)
+                if plugin_scope is not None:
+                    with plugin_scope(plugin_id):
+                        await handler.handler(event)
+                else:
+                    await handler.handler(event)
             except Exception as e:
                 error_type = type(e).__name__
                 logger.error(
@@ -240,62 +295,17 @@ class SenderMixin:
                         f"[主动消息] 抓到可能导致 ApiNotAvailable 的嫌疑人喵！模块: {handler.handler_module_path}"
                     )
 
+            # 与宿主一致：钩子停止事件传播后不再继续派发
+            if event.is_stopped():
+                logger.debug(
+                    f"[主动消息] 装饰钩子 {handler.handler_full_name} 停止了事件传播喵。"
+                )
+                break
+
         res = event.get_result()
         if res is not None:
             return res.chain if res.chain is not None else []
         return chain
-
-    async def _persist_proactive_message_to_platform_history(
-        self,
-        session_id: str,
-        chain: MessageChain,
-    ) -> None:
-        """将主动消息补写入平台消息流水，弥补部分适配器不会自动持久化的问题。"""
-        try:
-            parsed = self._parse_session_id(session_id)
-        except Exception as e:
-            logger.warning(
-                f"[主动消息] 解析会话标识失败，跳过平台流水补写喵: {e}",
-                exc_info=True,
-            )
-            return
-
-        if not parsed:
-            return
-
-        platform_id, _message_type, target_id = parsed
-        history_mgr = getattr(self.context, "message_history_manager", None)
-        if not history_mgr or message_chain_to_storage_message_parts is None:
-            return
-
-        try:
-            db = getattr(history_mgr, "db", None)
-            insert_attachment = getattr(db, "insert_attachment", None)
-            if not callable(insert_attachment):
-                return
-
-            attachments_dir = Path(self.data_dir) / "attachments"
-            attachments_dir.mkdir(parents=True, exist_ok=True)
-            message_parts = await message_chain_to_storage_message_parts(
-                chain,
-                insert_attachment=insert_attachment,
-                attachments_dir=attachments_dir,
-            )
-            if not message_parts:
-                return
-
-            await history_mgr.insert(
-                platform_id=platform_id,
-                user_id=target_id,
-                content={"type": "bot", "message": message_parts},
-                sender_id="bot",
-                sender_name="bot",
-            )
-            logger.debug(
-                f"[主动消息] 已将主动消息补写入平台 ({platform_id}) 的流水喵，会话标识为 {target_id}。"
-            )
-        except Exception as e:
-            logger.warning(f"[主动消息] 补写平台流水失败喵: {e}", exc_info=True)
 
     async def _send_chain_with_hooks(self, session_id: str, components: list) -> None:
         """发送消息链（含装饰钩子）。"""
@@ -307,46 +317,43 @@ class SenderMixin:
 
         # 将处理后的组件列表封装为统一消息链对象
         chain = MessageChain(processed_chain_list)
+
+        # 平台未运行的拦截保留在 send_message 之前，避免无效调用
         parsed = self._parse_session_id(session_id)
-        if not parsed:
-            # 无法解析则使用核心 API 兜底
-            await self.context.send_message(session_id, chain)
-            await self._persist_proactive_message_to_platform_history(session_id, chain)
-            return
-
-        p_id, m_type_str, t_id = parsed
-        m_type = (
-            MessageType.GROUP_MESSAGE
-            if "Group" in m_type_str
-            else MessageType.FRIEND_MESSAGE
-        )
-
-        # 精确匹配平台实例：避免将消息发往错误平台
-        platforms = self.context.platform_manager.get_insts()
-        target_platform = next((p for p in platforms if p.meta().id == p_id), None)
-
-        if not target_platform:
-            logger.warning(
-                f"[主动消息] 找不到指定的平台 {p_id} 喵，尝试使用核心 API 兜底喵。"
+        if parsed:
+            p_id = parsed[0]
+            target_platform = next(
+                (
+                    p
+                    for p in self.context.platform_manager.get_insts()
+                    if p.meta().id == p_id
+                ),
+                None,
             )
-            await self.context.send_message(session_id, chain)
-            await self._persist_proactive_message_to_platform_history(session_id, chain)
-            return
-
-        if target_platform.status != PlatformStatus.RUNNING:
-            logger.warning(f"[主动消息] 平台 {p_id} 未运行喵，跳过主动消息喵。")
-            return
+            if not target_platform:
+                logger.warning(
+                    f"[主动消息] 找不到指定的平台 {p_id} 喵，消息可能无法送达喵。"
+                )
+            elif not self._platform_status_is(target_platform, "running"):
+                logger.warning(f"[主动消息] 平台 {p_id} 未运行喵，跳过主动消息喵。")
+                return
 
         try:
-            session_obj = MS(platform_name=p_id, message_type=m_type, session_id=t_id)
-            await target_platform.send_by_session(session_obj, chain)
-            logger.debug(f"[主动消息] 消息将通过平台 {p_id} 送达喵")
-            if p_id != "webchat":
-                await self._persist_proactive_message_to_platform_history(
-                    session_id, chain
+            # 统一走宿主 send_message：内部完成平台匹配、事件 trace 记录与
+            # 群聊 LTM 平台历史持久化，不再手工匹配平台或自建流水补写
+            # （自建补写与宿主群聊 LTM 落库同表，会双写两条流水）。
+            sent = await self.context.send_message(session_id, chain)
+            if sent:
+                logger.debug("[主动消息] 消息已通过宿主 send_message 送达喵。")
+            else:
+                logger.warning(
+                    f"[主动消息] send_message 未匹配到可用平台喵，消息可能未送达: {session_id}"
                 )
+        except ValueError as e:
+            # 宿主对不合法的 session 字符串抛 ValueError
+            logger.error(f"[主动消息] 会话标识不合法，主动消息未发送喵: {e}")
         except Exception as e:
-            logger.error(f"[主动消息] 通过平台 {p_id} 发送失败喵: {e}")
+            logger.error(f"[主动消息] 发送主动消息失败喵: {e}")
             logger.debug(traceback.format_exc())
 
     async def _send_proactive_message(self, session_id: str, text: str) -> None:
@@ -370,7 +377,10 @@ class SenderMixin:
         if tts_conf.get("enable_tts", True):
             try:
                 logger.info("[主动消息] 尝试进行手动TTS喵。")
-                tts_provider = self.context.get_using_tts_provider(umo=session_id)
+                # 同步版 get_using_tts_provider 已 @deprecated，改用异步版
+                tts_provider = await self.context.get_using_tts_provider_async(
+                    umo=session_id
+                )
                 if tts_provider:
                     audio_path = await tts_provider.get_audio(text)
                     if audio_path:

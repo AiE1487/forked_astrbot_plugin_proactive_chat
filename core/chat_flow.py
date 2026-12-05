@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from astrbot.api import logger
-from astrbot.core.agent.message import (
+from astrbot.api.agents import (
     AssistantMessageSegment,
     TextPart,
     UserMessageSegment,
@@ -77,7 +77,7 @@ class ProactiveCoreMixin:
             assistant_msg_obj = AssistantMessageSegment(
                 content=[TextPart(text=assistant_response)]
             )
-            await self.context.conversation_manager.add_message_pair(
+            await self.context.conversations.add_message_pair(
                 cid=conv_id,
                 user_message=user_msg_obj,
                 assistant_message=assistant_msg_obj,

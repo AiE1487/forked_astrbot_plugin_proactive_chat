@@ -24,6 +24,7 @@ class LifecycleMixin:
     data_lock: asyncio.Lock
     plugin_start_time: float
     manual_trigger_sessions: set[str]
+    _background_tasks: set[asyncio.Task]
     scheduler: AsyncIOScheduler
     timezone: zoneinfo.ZoneInfo | None
     session_data: dict
@@ -39,10 +40,25 @@ class LifecycleMixin:
     _startup_lock: asyncio.Lock
     _startup_task: asyncio.Task[None] | None
 
+    def _track_task(self, task: asyncio.Task) -> None:
+        """登记后台任务引用，供 terminate 统一取消与回收。
+
+        v1.4.0 移除遥测机制时误删了任务纳管逻辑，导致调度回调每次触发
+        都抛 AttributeError；这里恢复为登记到插件自有的后台任务集合
+        （与遥测无关），任务完成后通过 done_callback 自动从集合移除。
+        """
+        background_tasks = getattr(self, "_background_tasks", None)
+        if background_tasks is None:
+            return
+        background_tasks.add(task)
+        task.add_done_callback(background_tasks.discard)
+
     async def initialize(self) -> None:
         """插件的异步初始化函数。"""
         # 复位终止标志：同一进程重载场景下可能复用旧的终止状态。
         self._terminating = False
+        # 复位后台任务集合：重载会创建新实例，旧集合随旧实例回收。
+        self._background_tasks = set()
         # 复位延迟启动状态：插件重载会创建新实例，需要重新判定平台时序。
         self._startup_finalized = False
         self._startup_lock = asyncio.Lock()
@@ -297,6 +313,15 @@ class LifecycleMixin:
                 logger.warning(f"[主动消息] 取消自动触发计时器时出错喵: {e}")
         self.auto_trigger_timers.clear()
         logger.info(f"[主动消息] 已取消 {auto_trigger_count} 个自动触发计时器喵。")
+
+        # 取消并等待全部在途后台任务，避免重载期间游离协程继续执行
+        background_tasks = list(getattr(self, "_background_tasks", ()))
+        if background_tasks:
+            for task in background_tasks:
+                task.cancel()
+            await asyncio.gather(*background_tasks, return_exceptions=True)
+            logger.info(f"[主动消息] 已回收 {len(background_tasks)} 个后台任务喵。")
+        self._background_tasks = set()
 
         try:
             if startup_task:

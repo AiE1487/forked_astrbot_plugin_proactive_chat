@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from astrbot.core.platform.platform import PlatformStatus
+try:
+    # 宿主内部非稳定接口：公开命名空间 astrbot.api.platform 尚未导出
+    # PlatformStatus（4.30.3 已核实）。未来宿主搬家/改名时回退为按
+    # 状态值字符串比较，避免一次核心重构就让插件加载失败。
+    from astrbot.core.platform.platform import PlatformStatus
+except ImportError:  # pragma: no cover - 仅在宿主核心重构后触发
+    PlatformStatus = None
 
 
 class SessionMixin:
@@ -22,12 +28,15 @@ class SessionMixin:
         if not isinstance(session_id, str):
             return None
 
-        # 优先匹配标准消息类型锚点
+        # 优先匹配标准消息类型锚点。
+        # 宿主 MessageType 枚举实际取值只有 FriendMessage / GroupMessage /
+        # OtherMessage（此前列表中的 PrivateMessage / GuildMessage 并不存在，
+        # 属于永不命中的死分支）；OtherMessage 等其余类型由下方三段式兜底解析。
+        # 历史数据中仍可能存在 PrivateMessage / GuildMessage 形式的旧键，
+        # 三段式兜底可照常解析，后缀判断里的 "Private"/"Guild" 前缀继续兼容。
         known_types = [
             "FriendMessage",
             "GroupMessage",
-            "PrivateMessage",
-            "GuildMessage",
         ]
 
         # 先走锚点匹配，避免 platform/target 中包含冒号导致误切分
@@ -139,6 +148,25 @@ class SessionMixin:
             log_str += f" ({session_name})"
         return log_str
 
+    @staticmethod
+    def _platform_status_is(inst: Any, expected: str) -> bool:
+        """判断平台实例状态是否为 expected（"running"/"pending" 等状态值）。
+
+        PlatformStatus 枚举可用时按枚举值反查比较；导入失败（宿主重构）
+        时回退为状态值字符串比较，保证插件不因内部接口搬家而崩溃。
+        """
+        try:
+            status = inst.status
+        except Exception:
+            return False
+        if PlatformStatus is not None:
+            try:
+                return status == PlatformStatus(expected)
+            except ValueError:
+                return False
+        value = getattr(status, "value", status)
+        return str(value).lower() == expected
+
     def _resolve_full_umo(
         self, target_id: str, msg_type: str, preferred_platform: str | None = None
     ) -> str:
@@ -179,7 +207,7 @@ class SessionMixin:
         if (
             preferred_platform
             and preferred_platform in active_insts
-            and active_insts[preferred_platform].status == PlatformStatus.RUNNING
+            and self._platform_status_is(active_insts[preferred_platform], "running")
         ):
             return f"{preferred_platform}:{msg_type}:{target_id}"
 
@@ -187,7 +215,7 @@ class SessionMixin:
         if (
             preferred_platform
             and preferred_platform in active_insts
-            and active_insts[preferred_platform].status == PlatformStatus.PENDING
+            and self._platform_status_is(active_insts[preferred_platform], "pending")
         ):
             return f"{preferred_platform}:{msg_type}:{target_id}"
 
@@ -195,15 +223,14 @@ class SessionMixin:
         for existing_id in self.session_data.keys():
             if type_keyword in existing_id and existing_id.endswith(f":{target_id}"):
                 p_id = existing_id.split(":")[0]
-                if (
-                    p_id in active_insts
-                    and active_insts[p_id].status == PlatformStatus.RUNNING
+                if p_id in active_insts and self._platform_status_is(
+                    active_insts[p_id], "running"
                 ):
                     return existing_id
 
         # 再次回退：任取一个当前运行平台
         running_platforms = [
-            p for p in active_insts.values() if p.status == PlatformStatus.RUNNING
+            p for p in active_insts.values() if self._platform_status_is(p, "running")
         ]
         if running_platforms:
             return f"{running_platforms[0].meta().id}:{msg_type}:{target_id}"
@@ -216,6 +243,30 @@ class SessionMixin:
         # 最终回退：无任何平台信息时仅保证 UMO 结构可用
         fallback_p_id = list(active_insts.keys())[0] if active_insts else "default"
         return f"{fallback_p_id}:{msg_type}:{target_id}"
+
+    def _build_stable_group_key(self, session_id: str, group_id: str | None) -> str:
+        """
+        构造群聊稳定会话键：结合 get_group_id() 剥离隔离对话追加的发送者后缀。
+
+        宿主开启「隔离对话」后，群聊 UMO 第三段会被改写为「发送者 + 群」的复合 ID
+        （各平台分隔符不统一，钉钉甚至只含发送者 ID），直接拿 UMO 当键会让同一个群
+        按发送者碎片化。事件监听侧拿到 event 后应调用本方法，用 get_group_id() 还原
+        出「平台:GroupMessage:群号」的稳定键；私聊 UMO 天然独立，不受影响。
+        """
+        if not group_id or not isinstance(session_id, str):
+            return session_id
+
+        parsed = self._parse_session_id(session_id)
+        if not parsed:
+            return session_id
+
+        platform, msg_type, target_id = parsed
+        # 仅群聊类会话需要还原；私聊 UMO 本身就是稳定键
+        if "Group" not in msg_type and "Guild" not in msg_type:
+            return session_id
+        if str(target_id) == str(group_id):
+            return session_id
+        return f"{platform}:{msg_type}:{group_id}"
 
     def _normalize_session_id(self, session_id: str) -> str:
         """

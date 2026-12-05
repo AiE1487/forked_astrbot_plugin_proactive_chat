@@ -122,6 +122,12 @@ class EventsMixin:
             return
 
         session_id = event.unified_msg_origin
+        # 宿主开启「隔离对话」后群聊 UMO 第三段会带上发送者后缀，改用
+        # get_group_id() 构造稳定键，避免同一群聊按发送者碎片化
+        # （钉钉等平台的复合 ID 甚至不含群号，只能依赖 get_group_id 还原）。
+        group_id = event.get_group_id()
+        if group_id:
+            session_id = self._build_stable_group_key(session_id, group_id)
         normalized_session_id = self._normalize_session_id(session_id)
 
         # 先迁移 raw 键到规范化键，确保后续 self_id 读取与 Bot 消息过滤都命中规范键
@@ -293,6 +299,11 @@ class EventsMixin:
     async def on_after_message_sent(self, event: AstrMessageEvent):
         """监听 Bot 发送消息后事件，重置群聊沉默倒计时。"""
         session_id = event.unified_msg_origin
+        # 与群聊事件监听保持一致：隔离对话开启时用 get_group_id() 构造稳定键，
+        # 避免 Bot 发言后的清理逻辑命中不到持久化的群聊会话键。
+        group_id = event.get_group_id()
+        if group_id:
+            session_id = self._build_stable_group_key(session_id, group_id)
         normalized_session_id = self._normalize_session_id(session_id)
 
         # 只对群聊生效

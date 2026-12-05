@@ -42,7 +42,7 @@ except ImportError:
 
 # 插件名：register_web_api 的路由前缀硬性要求。
 _PLUGIN_NAME = "astrbot_plugin_proactive_chat"
-# 管理页目录名：对应 pages/console/index.html。
+# 管理页目录名：对应 views/console/index.html（metadata.yaml 的 views 声明）。
 _PAGE_NAME = "console"
 
 # asset 接口允许下发的扩展名白名单与单文件大小上限。
@@ -149,7 +149,7 @@ class AdminApi:
             "管理页：读取文档",
         )
 
-        # 内嵌页静态资源（admin/ 目录白名单），供 pages/console/index.html 引导加载。
+        # 内嵌页静态资源（admin/ 目录白名单），供 views/console/index.html 引导加载。
         reg(
             f"/{p}/asset/<path:file_path>",
             self.api_get_asset,
@@ -536,10 +536,13 @@ class AdminApi:
             )
         return result
 
-    def _save_plugin_config(self) -> None:
+    async def _save_plugin_config(self) -> None:
         try:
-            # AstrBot 配置对象通常提供 save_config 方法，这里做鸭子类型兼容。
-            if hasattr(self.config, "save_config"):
+            # Web API handler 内优先用异步版 save_config_async 写盘，
+            # 避免同步 IO 阻塞事件循环；旧版本配置对象无该方法时回退同步保存。
+            if hasattr(self.config, "save_config_async"):
+                await self.config.save_config_async()
+            elif hasattr(self.config, "save_config"):
                 self.config.save_config()
         except Exception as e:
             logger.warning(f"[主动消息] 保存配置失败喵: {e}")
@@ -750,7 +753,7 @@ class AdminApi:
                     # 其余配置组按前端提交的完整对象直接替换。
                     self.config[key] = payload[key]
 
-            self._save_plugin_config()
+            await self._save_plugin_config()
             return self._ok({"message": "全局配置已保存"})
         except Exception as e:
             logger.error(f"[主动消息] 保存配置失败喵: {e}")
@@ -822,6 +825,15 @@ class AdminApi:
             except Exception:
                 method = "GET"
             if method == "POST":
+                payload = await self._json_body()
+                # bridge 沙箱环境没有 DELETE 语义，前端 http-bridge.js 的 del
+                # 会转成 POST 空对象：此时按「清空差异配置」处理，否则未命中
+                # friend/group 全局配置但有 override 的会话会得到误导性报错。
+                # 独立页（真 DELETE）与正常保存请求不受影响。
+                if not payload or not (
+                    {"mode", "effective", "override"} & set(payload.keys())
+                ):
+                    return await self._reset_session_config(umo)
                 return await self._update_session_config(umo)
             if method == "DELETE":
                 return await self._reset_session_config(umo)

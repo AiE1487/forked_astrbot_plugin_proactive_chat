@@ -121,6 +121,34 @@ class StorageMixin:
                 merged[key] = incoming[key]
         return merged
 
+    def _strip_isolated_group_suffix(
+        self, session_id: str, known_keys: set[str]
+    ) -> str | None:
+        """
+        尝试剥离群聊会话键中「隔离对话」追加的发送者后缀。
+
+        隔离对话开启期间的复合 ID 各平台分隔符不统一（QQ 用 ``发送者_群``、
+        飞书用 ``发送者%群``、钉钉甚至不含群号），启动期没有 event 对象可用，
+        只能按已知分隔符启发式还原。为避免误伤天然含 ``_``/``%`` 的 target_id，
+        仅当剥离后的稳定键已经存在于 known_keys（由事件监听侧结合
+        get_group_id() 写入或历史未隔离数据产生）时才返回稳定键，否则返回 None。
+        """
+        parsed = self._parse_session_id(session_id)
+        if not parsed:
+            return None
+        platform, msg_type, target_id = parsed
+        if "Group" not in msg_type and "Guild" not in msg_type:
+            return None
+
+        for sep in ("_", "%"):
+            idx = target_id.rfind(sep)
+            if idx <= 0 or idx == len(target_id) - 1:
+                continue
+            candidate = f"{platform}:{msg_type}:{target_id[idx + 1 :]}"
+            if candidate != session_id and candidate in known_keys:
+                return candidate
+        return None
+
     def _normalize_session_data(self) -> bool:
         """规范化并合并 session_data 中的重复会话键。"""
         if not self.session_data:
@@ -147,6 +175,21 @@ class StorageMixin:
                 changed = True
             else:
                 normalized_data[normalized_id] = payload
+
+        # 回收「隔离对话」开启期间按发送者碎片化的群聊会话键：
+        # 仅当剥离发送者后缀后的稳定键已存在时才合并，不凭空创造新键。
+        for frag_id in list(normalized_data.keys()):
+            stripped = self._strip_isolated_group_suffix(
+                frag_id, set(normalized_data.keys())
+            )
+            if stripped:
+                normalized_data[stripped] = self._merge_session_info(
+                    normalized_data[stripped], normalized_data.pop(frag_id)
+                )
+                changed = True
+                logger.info(
+                    f"[主动消息] 已合并隔离对话碎片会话键: {self._get_session_log_str(frag_id)} -> {stripped}"
+                )
 
         if changed:
             # 仅在检测到变化时回写，避免无意义对象替换
